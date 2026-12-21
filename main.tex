@@ -157,109 +157,103 @@ Costo de operación con 3 servidores & \textbf{Resuelve} con pocos procesos y un
 \textbf{Qué pierdo.} El comprador puede ver un estado anterior. Debo vigilar los mensajes pendientes y evitar efectos duplicados. Los tres módulos del núcleo aún se actualizan juntos.
 \end{respuesta}
 
+
 % ---------------- Inciso b ----------------
 \inciso{b}{0,6/10} Dibuja los componentes de la opción que elegiste y cómo se comunican. Distingue con líneas distintas la comunicación síncrona de la asíncrona, e indica qué funciones del caso separas y cuáles dejas juntas.
-
 \begin{respuesta}[b.1 -- Diagrama de componentes y comunicación]
-    \guia{Reemplace el esqueleto por su diagrama. Use líneas continuas para comunicación sincrónica y discontinuas para asíncrona.}
-
-    \begin{center}
-       \begin{tikzpicture}[
-          comp/.style={draw=uteqBlue, fill=uteqBlue!6, rounded corners=2pt, minimum width=3cm, minimum height=0.9cm, align=center, font=\small},
-          sinc/.style={-{Stealth}, thick, uteqBlue},
-          asinc/.style={-{Stealth}, thick, dashed, uteqTeal}
-          ]
-          \node[comp] (c1) {Componente 1};
-          \node[comp, right=1.6cm of c1] (c2) {Componente 2};
-          \node[comp, below=1.2cm of c1] (c3) {Componente 3};
-          \draw[sinc] (c1) -- node[above, font=\scriptsize]{protocolo} (c2);
-          \draw[asinc] (c1) -- node[left, font=\scriptsize]{evento} (c3);
-       \end{tikzpicture}
-    \end{center}
+\begin{center}
+\begin{tikzpicture}[x=1cm,y=1cm,box/.style={draw=uteqBlue,fill=uteqBlue!5,rounded corners=2pt,align=center,font=\scriptsize,minimum width=2.9cm,minimum height=.85cm}, ext/.style={draw=gray,fill=gray!8,rounded corners=2pt,align=center,font=\scriptsize,minimum width=2.9cm,minimum height=.7cm},sync/.style={-{Stealth},uteqBlue,thick},async/.style={-{Stealth},uteqTeal,dashed,thick},lab/.style={font=\tiny,align=center}]
+\node[box] (ac) at (0,4.7) {\textbf{5 centros de acopio}\\SQLite y cola local};
+\node[box] (core) at (4.1,4.7) {\textbf{Núcleo PHP (S1)}\\Lotes, calidad y pagos};
+\node[box] (db) at (8.2,4.7) {\textbf{MySQL (S1)}\\Datos y tabla de salida};
+\node[box] (mq) at (4.1,2.65) {\textbf{RabbitMQ (S3)}\\Colas duraderas};
+\node[box] (portal) at (0,1.15) {\textbf{Portal (S2)}\\Copia local de estados};
+\node[box] (cert) at (8.2,1.15) {\textbf{Certificados (S3)}\\Proceso de emisión};
+\node[ext] (buyer) at (0,-.1) {Comprador};
+\node[ext] (phyto) at (8.2,-.1) {Servicio fitosanitario};
+\draw[sync] (ac) -- node[above,lab]{REST} (core);
+\draw[sync] (core) -- node[above,lab]{SQL} (db);
+\draw[async] (core.south) -- node[right,lab]{Estado del lote y\\solicitud de certificado} (mq.north);
+\draw[async] (mq.north east) to[bend right=22] node[right,lab]{Resultado del\\certificado} (core.south east);
+\draw[async] (mq.west) -| node[pos=.35,above,lab]{Estado} (portal.north);
+\draw[async] (mq.east) -| node[pos=.35,above,lab]{Solicitud} (cert.north);
+\draw[async] (cert.north west) to[bend left=18] node[above,lab]{Resultado} (mq.south east);
+\draw[sync] (buyer) -- node[right,lab]{REST} (portal);
+\draw[sync] (cert) -- node[right,lab]{HTTPS\\hasta 30 s} (phyto);
+\draw[sync] (2.65,-.25)--(3.35,-.25) node[right,lab]{Síncrona};
+\draw[async] (2.65,-.6)--(3.35,-.6) node[right,lab]{Asíncrona};
+\end{tikzpicture}
+\end{center}
+El centro confirma el alta al guardarla en SQLite. El envío a la sede ocurre en segundo plano. La flecha REST representa cada intento de sincronización cuando hay conexión. El núcleo registra los cambios y los mensajes pendientes en la misma transacción. Un publicador los envía a RabbitMQ y los marca como enviados tras recibir confirmación. El proceso de emisión devuelve el resultado por otra cola. El núcleo lo guarda y publica el nuevo estado para el portal.
 \end{respuesta}
-
 \begin{respuesta}[b.2 -- Funciones separadas y funciones que quedan juntas]
-    \renewcommand{\arraystretch}{1.6}
-    \begin{tabularx}{\linewidth}{@{}L{4.2cm}L{2.6cm}Y@{}}
-       \toprule
-       \textbf{Función del caso} & \textbf{¿Separada o junta?} & \textbf{Con qué componente queda y por qué} \\
-       \midrule
-       Registro de lotes (acopio) & \guia{...} & \guia{...} \\
-       Control de calidad & \guia{...} & \guia{...} \\
-       Pago a productores & \guia{...} & \guia{...} \\
-       Certificado fitosanitario & \guia{...} & \guia{...} \\
-       Portal de compradores & \guia{...} & \guia{...} \\
-       \bottomrule
-    \end{tabularx}
-    \renewcommand{\arraystretch}{1}
-\end{respuesta}
-
+\small\renewcommand{\arraystretch}{1.5}
+\begin{tabularx}{\linewidth}{@{}L{3.2cm}L{1.7cm}Y@{}}\toprule
+\textbf{Función del caso}&\textbf{¿Separada o junta?}&\textbf{Con qué componente queda y por qué}\\\midrule
+Registro de lotes (acopio)&Junta&El núcleo consolida las altas de los 5 centros. La captura local sigue disponible durante los cortes.\\
+Control de calidad&Junta&El núcleo valida el lote antes de aprobarlo y guarda su estado en MySQL.\\
+Pago a productores&Junta&Al aprobar la calidad, el núcleo crea una sola orden de pago por lote en la misma transacción.\\
+Certificado fitosanitario&Separada&Un proceso en S3 espera al proveedor hasta 30 s sin ocupar el proceso que registra pagos.\\
+Portal de compradores&Separada&En S2 consulta su propia copia. Los picos de visitas no consumen conexiones de MySQL en S1.\\\bottomrule
+\end{tabularx}\end{respuesta}
 % ---------------- Inciso c ----------------
 \inciso{c}{1,0/10} Para cada interacción decide si la comunicación será \textbf{síncrona} (REST o gRPC) o \textbf{asíncrona}. Si es asíncrona, indica si usarías una \textbf{cola de mensajes} (por ejemplo, RabbitMQ) o un \textbf{registro de eventos} (por ejemplo, Kafka). Explica qué pasa si el receptor está caído en ese momento y justifica cada decisión con un dato del caso.
-
 \begin{respuesta}[c.1 -- Síncrono o asíncrono en cada interacción]
-    {\small
-    \renewcommand{\arraystretch}{1.8}
-    \begin{tabularx}{\linewidth}{@{}L{3.1cm}L{1.9cm}L{2.1cm}L{2.6cm}Y@{}}
-       \toprule
-       \textbf{Interacción} & \textbf{Síncrona o asíncrona} & \textbf{Tecnología} & \textbf{Si el receptor está caído} & \textbf{Justificación con datos del caso} \\
-       \midrule
-       1. El centro de acopio registra un lote & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
-       2. Se solicita el certificado al servicio externo & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
-       3. Un comprador consulta el estado de su lote & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
-       4. Al aprobarse la calidad, se genera el pago & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
-       \bottomrule
-    \end{tabularx}
-    \renewcommand{\arraystretch}{1}
-    }
-\end{respuesta}
-
+\footnotesize\renewcommand{\arraystretch}{1.5}
+\begin{tabularx}{\linewidth}{@{}>{\hsize=.95\hsize}Y >{\hsize=.8\hsize}Y >{\hsize=.9\hsize}Y >{\hsize=1.15\hsize}Y >{\hsize=1.2\hsize}Y@{}}\toprule
+\textbf{Interacción}&\textbf{Síncrona o asíncrona}&\textbf{Tecnología}&\textbf{Si el receptor está caído}&\textbf{Justificación con datos del caso}\\\midrule
+1. El centro de acopio registra un lote&Síncrona local. Envío asíncrono a la sede.&Cola en SQLite y reenvío por REST.&El centro guarda el lote pendiente y reintenta con el mismo identificador hasta recibir acuse de la sede.&Los 5 centros pueden seguir operando durante cortes de 10 a 40 minutos. Una cola remota sería inaccesible.\\\addlinespace
+2. Se solicita el certificado al servicio externo&Asíncrona desde el núcleo.&Cola en RabbitMQ y llamada HTTPS del proceso de emisión.&Si el proceso se detiene, la tarea queda en cola. Si falla el proveedor, se verifica el trámite antes de reintentar. Hay un límite de intentos y revisión manual.&La espera de hasta 30 s afecta solo al proceso de emisión. El registro de pagos continúa.\\\addlinespace
+3. Un comprador consulta el estado de su lote&Síncrona.&REST y base de lectura del portal.&Si falla S1, se muestra el último estado con su fecha. Si falla el portal, la consulta falla y el comprador puede reintentar.&El comprador espera una respuesta inmediata. Leer la copia de S2 protege el registro durante los picos de visitas.\\\addlinespace
+4. Al aprobarse la calidad, se genera el pago&Síncrona.&REST para aprobar y transacción interna en MySQL.&Si falla el módulo de pagos o la base, se revierte la operación. Se comprueba el resultado antes de reintentar.&Con 4 desarrolladores se evita coordinar dos bases. La aprobación y la orden se confirman juntas aunque falle el certificado.\\\bottomrule
+\end{tabularx}\end{respuesta}
 \begin{respuesta}[c.2 -- ¿Cola de mensajes o registro de eventos?]
-    \textbf{Para las interacciones asíncronas elijo:} \guia{cola de mensajes / registro de eventos / ambos.}\\
-    \textbf{Justificación (orden de los mensajes, si hay que volver a leer eventos pasados, número de consumidores, costo de operación):} \guia{...}
-    \vspace{1.2cm}
+\textbf{Elijo colas de mensajes.} En cada centro uso una cola persistente en SQLite. En la sede, RabbitMQ mantiene colas separadas para solicitudes, resultados de certificados y actualizaciones del portal.
+
+\textbf{Orden.} Importa el orden por lote. Cada cambio lleva un número de versión y el estado completo. Si el portal ya muestra la versión 5, descarta una actualización tardía de la versión 4. No hace falta ordenar entre sí los 3000 lotes del día.
+
+\textbf{Consumidores e historial.} Cada cola tiene un destinatario lógico. El proceso de certificados atiende solicitudes, el núcleo recibe resultados y el portal aplica estados. MySQL conserva los datos para reconstruir la vista. El caso no exige que muchos consumidores vuelvan a leer todo el historial, una ventaja de Kafka.
+
+\textbf{Costo y entrega.} Con 4 desarrolladores y 3 servidores prefiero operar un bróker para estas tareas. Uso mensajes persistentes y colas duraderas. Cada consumidor confirma tras guardar el resultado y reconoce el identificador si recibe otra vez el mismo mensaje. Si el bróker cae, los cambios nuevos quedan en la tabla de salida de S1.
 \end{respuesta}
 
 % ---------------- Inciso d ----------------
 \inciso{d}{0,7/10} Propón cómo empaquetar y levantar el sistema con \textbf{Docker y Docker Compose} en los 3 servidores disponibles. Indica qué contenedores tendrías (incluido el bróker de mensajes, si lo usas), cuáles comparten red y cuáles tienen volumen persistente, y en qué servidor iría cada grupo de contenedores. Justifica la distribución con dos problemas del caso: que el portal no afecte al registro de lotes, y que al actualizar un servicio no se pierdan datos.
-
 \begin{respuesta}[d.1 -- Contenedores y su ubicación]
-    \renewcommand{\arraystretch}{1.6}
-    \begin{tabularx}{\linewidth}{@{}L{3.4cm}L{1.9cm}L{2.2cm}L{2.0cm}Y@{}}
-       \toprule
-       \textbf{Contenedor (servicio)} & \textbf{Servidor} & \textbf{Red(es)} & \textbf{Volumen} & \textbf{Por qué ahí} \\
-       \midrule
-       \guia{...} & \guia{S1/S2/S3} & \guia{...} & \guia{sí/no} & \guia{...} \\
-       \guia{...} & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
-       \guia{...} & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
-       \guia{...} & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
-       \bottomrule
-    \end{tabularx}
-    \renewcommand{\arraystretch}{1}
-    \guia{Agregue las filas que necesite.}
+\begin{tabularx}{\linewidth}{@{}YYYYY@{}}
+\toprule
+\textbf{Contenedor} & \textbf{Servidor} & \textbf{Red(es)} & \textbf{Volumen} & \textbf{Por qué ahí}\\
+\midrule
+ & & & & \\
+ & & & & \\
+ & & & & \\
+ & & & & \\
+\bottomrule
+\end{tabularx}
 \end{respuesta}
-
 \begin{respuesta}[d.2 -- Justificación]
-    \textbf{Cómo evito que el portal afecte al registro de lotes:} \guia{...}
-    \vspace{0.8cm}
+\textbf{Cómo evito que el portal afecte al registro de lotes:}
 
-    \textbf{Cómo actualizo un servicio sin perder datos:} \guia{...}
-    \vspace{0.8cm}
+\vspace{2cm}
+\textbf{Cómo actualizo un servicio sin perder datos:}
+
+\vspace{2cm}
 \end{respuesta}
 
 % ---------------- Inciso e ----------------
 \inciso{e}{0,5/10, Unidad I} Cuando un centro de acopio pierde el internet durante 40 minutos, el sistema queda dividido en dos partes que no se comunican. Decide qué debe priorizar el sistema en ese momento: \textbf{seguir registrando lotes}, aunque la sede central vea datos desactualizados (disponibilidad), o \textbf{rechazar registros} hasta que vuelva la conexión (consistencia). Justifica tu decisión con el modelo CAP. Explica cómo se pondrían de acuerdo los datos cuando vuelva la conexión, por ejemplo qué pasa si el mismo lote se registró dos veces.
-
 \begin{respuesta}[e -- Decisión según el modelo CAP]
-    \textbf{Mi sistema prioriza:} \guia{disponibilidad (AP) / consistencia (CP).}\\
-    \textbf{Justificación con el modelo CAP y los datos del caso:} \guia{...}
-    \vspace{1.0cm}
+\textbf{Mi sistema prioriza:} \quad Disponibilidad (AP) / Consistencia (CP)
 
-    \textbf{Cómo se reconcilian los datos al volver la conexión:} \guia{...}
-    \vspace{1.0cm}
+\vspace{0.7cm}
+\textbf{Justificación con el modelo CAP y los datos del caso:}
 
-    \textbf{Cómo evito que un lote quede registrado dos veces:} \guia{...}
-    \vspace{0.8cm}
+\vspace{2cm}
+\textbf{Cómo se reconcilian los datos al volver la conexión:}
+
+\vspace{2cm}
+\textbf{Cómo evito que un lote quede registrado dos veces:}
+
+\vspace{2cm}
 \end{respuesta}
-
 \end{document}
