@@ -162,27 +162,7 @@ Costo de operación con 3 servidores & \textbf{Resuelve} con pocos procesos y un
 \inciso{b}{0,6/10} Dibuja los componentes de la opción que elegiste y cómo se comunican. Distingue con líneas distintas la comunicación síncrona de la asíncrona, e indica qué funciones del caso separas y cuáles dejas juntas.
 \begin{respuesta}[b.1 -- Diagrama de componentes y comunicación]
 \begin{center}
-\begin{tikzpicture}[x=1cm,y=1cm,box/.style={draw=uteqBlue,fill=uteqBlue!5,rounded corners=2pt,align=center,font=\scriptsize,minimum width=2.9cm,minimum height=.85cm}, ext/.style={draw=gray,fill=gray!8,rounded corners=2pt,align=center,font=\scriptsize,minimum width=2.9cm,minimum height=.7cm},sync/.style={-{Stealth},uteqBlue,thick},async/.style={-{Stealth},uteqTeal,dashed,thick},lab/.style={font=\tiny,align=center}]
-\node[box] (ac) at (0,4.7) {\textbf{5 centros de acopio}\\SQLite y cola local};
-\node[box] (core) at (4.1,4.7) {\textbf{Núcleo PHP (S1)}\\Lotes, calidad y pagos};
-\node[box] (db) at (8.2,4.7) {\textbf{MySQL (S1)}\\Datos y tabla de salida};
-\node[box] (mq) at (4.1,2.65) {\textbf{RabbitMQ (S3)}\\Colas duraderas};
-\node[box] (portal) at (0,1.15) {\textbf{Portal (S2)}\\Copia local de estados};
-\node[box] (cert) at (8.2,1.15) {\textbf{Certificados (S3)}\\Proceso de emisión};
-\node[ext] (buyer) at (0,-.1) {Comprador};
-\node[ext] (phyto) at (8.2,-.1) {Servicio fitosanitario};
-\draw[sync] (ac) -- node[above,lab]{REST} (core);
-\draw[sync] (core) -- node[above,lab]{SQL} (db);
-\draw[async] (core.south) -- node[right,lab]{Estado del lote y\\solicitud de certificado} (mq.north);
-\draw[async] (mq.north east) to[bend right=22] node[right,lab]{Resultado del\\certificado} (core.south east);
-\draw[async] (mq.west) -| node[pos=.35,above,lab]{Estado} (portal.north);
-\draw[async] (mq.east) -| node[pos=.35,above,lab]{Solicitud} (cert.north);
-\draw[async] (cert.north west) to[bend left=18] node[above,lab]{Resultado} (mq.south east);
-\draw[sync] (buyer) -- node[right,lab]{REST} (portal);
-\draw[sync] (cert) -- node[right,lab]{HTTPS\\hasta 30 s} (phyto);
-\draw[sync] (2.65,-.25)--(3.35,-.25) node[right,lab]{Síncrona};
-\draw[async] (2.65,-.6)--(3.35,-.6) node[right,lab]{Asíncrona};
-\end{tikzpicture}
+\includegraphics[width=\linewidth,height=0.55\textheight,keepaspectratio]{\detokenize{UML diagrams.png}}
 \end{center}
 El centro confirma el alta al guardarla en SQLite. El envío a la sede ocurre en segundo plano. La flecha REST representa cada intento de sincronización cuando hay conexión. El núcleo registra los cambios y los mensajes pendientes en la misma transacción. Un publicador los envía a RabbitMQ y los marca como enviados tras recibir confirmación. El proceso de emisión devuelve el resultado por otra cola. El núcleo lo guarda y publica el nuevo estado para el portal.
 \end{respuesta}
@@ -216,44 +196,50 @@ Portal de compradores&Separada&En S2 consulta su propia copia. Los picos de visi
 
 \textbf{Costo y entrega.} Con 4 desarrolladores y 3 servidores prefiero operar un bróker para estas tareas. Uso mensajes persistentes y colas duraderas. Cada consumidor confirma tras guardar el resultado y reconoce el identificador si recibe otra vez el mismo mensaje. Si el bróker cae, los cambios nuevos quedan en la tabla de salida de S1.
 \end{respuesta}
-
 % ---------------- Inciso d ----------------
 \inciso{d}{0,7/10} Propón cómo empaquetar y levantar el sistema con \textbf{Docker y Docker Compose} en los 3 servidores disponibles. Indica qué contenedores tendrías (incluido el bróker de mensajes, si lo usas), cuáles comparten red y cuáles tienen volumen persistente, y en qué servidor iría cada grupo de contenedores. Justifica la distribución con dos problemas del caso: que el portal no afecte al registro de lotes, y que al actualizar un servicio no se pierdan datos.
 \begin{respuesta}[d.1 -- Contenedores y su ubicación]
-\begin{tabularx}{\linewidth}{@{}YYYYY@{}}
-\toprule
-\textbf{Contenedor} & \textbf{Servidor} & \textbf{Red(es)} & \textbf{Volumen} & \textbf{Por qué ahí}\\
-\midrule
- & & & & \\
- & & & & \\
- & & & & \\
- & & & & \\
-\bottomrule
+\footnotesize\renewcommand{\arraystretch}{1.45}
+\begin{tabularx}{\linewidth}{@{}>{\hsize=1.05\hsize}Y >{\hsize=.55\hsize}Y >{\hsize=.8\hsize}Y >{\hsize=.75\hsize}Y >{\hsize=1.85\hsize}Y@{}}\toprule
+\textbf{Contenedor}&\textbf{Servidor}&\textbf{Red local}&\textbf{Volumen}&\textbf{Por qué ahí}\\\midrule
+Proxy HTTPS&S1&entrada&Sí, claves&Dirige las altas a la versión activa de la API.\\
+API del núcleo PHP&S1&entrada y datos&No&Atiende lotes, calidad y pagos cerca de MySQL.\\
+MySQL central&S1&datos&Sí, central&Conserva lotes, pagos y mensajes pendientes.\\
+Publicador y receptor del núcleo&S1&datos&No&Lee la tabla de salida y guarda resultados de S3.\\\midrule
+Portal web&S2&portal&No&Atiende las consultas fuera de S1.\\
+Consumidor de estados&S2&portal&No&Actualiza la copia desde RabbitMQ.\\
+MySQL de lectura&S2&portal&Sí, estados&El portal lee aquí. Solo el consumidor escribe.\\\midrule
+RabbitMQ&S3&tareas&Sí, colas&Retiene trabajo durante las actualizaciones.\\
+Proceso de certificados&S3&tareas&No&Aísla la espera del servicio externo.\\\bottomrule
 \end{tabularx}
+\textbf{Puesta en marcha.} Creo imágenes versionadas de la aplicación y fijo las versiones de MySQL y RabbitMQ. Levanto un proyecto de Docker Compose por servidor, primero las bases y el bróker y luego los procesos que los usan, con comprobaciones de salud. Las redes de la tabla son locales a cada equipo. S1 y S2 llegan al bróker por la IP privada de S3 mediante AMQP con TLS. Restrinjo ese puerto a los clientes autorizados. Las bases quedan dentro de sus redes.
 \end{respuesta}
 \begin{respuesta}[d.2 -- Justificación]
-\textbf{Cómo evito que el portal afecte al registro de lotes:}
+\textbf{Cómo evito que el portal afecte al registro.} S2 usa su propia CPU, memoria y base de lectura. Cien consultas al mismo lote generan cien lecturas locales y ninguna consulta adicional a S1. Si S2 se retrasa, el portal muestra la hora de la última actualización.
 
-\vspace{2cm}
-\textbf{Cómo actualizo un servicio sin perder datos:}
+\textbf{Cómo actualizo sin perder datos.} Antes del cambio guardo una copia de la base fuera de S1 y verifico que pueda restaurarse. Mantengo los volúmenes al recrear contenedores y aplico migraciones compatibles con ambas versiones. Inicio la nueva API junto a la anterior, compruebo que responde, cambio el destino del proxy y dejo terminar las solicitudes activas. Si falla, vuelvo a la versión anterior.
 
-\vspace{2cm}
+Para renovar un consumidor, detengo la recepción de nuevas tareas y dejo que termine las actuales. RabbitMQ vuelve a entregar las que quedaron sin confirmar. Un volumen protege al recrear el contenedor, pero si se pierde el disco hace falta el respaldo. Como ya se perdió un día de registros, también envío el registro binario de MySQL a S2 para recuperar las operaciones posteriores a la copia.
 \end{respuesta}
-
 % ---------------- Inciso e ----------------
 \inciso{e}{0,5/10, Unidad I} Cuando un centro de acopio pierde el internet durante 40 minutos, el sistema queda dividido en dos partes que no se comunican. Decide qué debe priorizar el sistema en ese momento: \textbf{seguir registrando lotes}, aunque la sede central vea datos desactualizados (disponibilidad), o \textbf{rechazar registros} hasta que vuelva la conexión (consistencia). Justifica tu decisión con el modelo CAP. Explica cómo se pondrían de acuerdo los datos cuando vuelva la conexión, por ejemplo qué pasa si el mismo lote se registró dos veces.
 \begin{respuesta}[e -- Decisión según el modelo CAP]
-\textbf{Mi sistema prioriza:} \quad Disponibilidad (AP) / Consistencia (CP)
+\textbf{Mi sistema prioriza la disponibilidad (AP) para registrar lotes.}
 
-\vspace{0.7cm}
-\textbf{Justificación con el modelo CAP y los datos del caso:}
+\textbf{Decisión según CAP.} Durante un corte de 40 minutos, el centro y la sede no pueden intercambiar datos. Esa es la partición de red (P). Si cada alta exigiera que la sede la confirmara antes de aceptarla, el centro tendría que rechazar los registros durante el corte (CP). Prefiero aceptar el lote localmente (A), aunque durante ese tiempo la sede y el portal puedan mostrar información anterior. Renuncio a la consistencia inmediata (C) para esta operación.
 
-\vspace{2cm}
-\textbf{Cómo se reconcilian los datos al volver la conexión:}
+En cosecha se reciben unos 3000 lotes al día entre 5 centros. Como los cortes se repiten varias veces al día, bloquear el registro en cada caída obliga a acumular entregas sin registrar. La decisión se limita a la captura. Solo la sede puede aprobar la calidad y generar la orden de pago de un lote consolidado.
 
-\vspace{2cm}
-\textbf{Cómo evito que un lote quede registrado dos veces:}
+\textbf{Cómo se reconcilian los datos al volver la conexión}
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+\item \textbf{Durante el corte.} La aplicación asigna un identificador único (UUID) al registro y guarda en una sola transacción de SQLite tanto el lote como su envío pendiente. Solo entonces muestra al operador \emph{guardado localmente}.
+\item \textbf{Al reconectar.} El centro envía los pendientes por REST con el UUID original. MySQL comprueba la identidad del lote, guarda el alta y el evento para el portal en una misma transacción. La sede confirma después de guardar.
+\item \textbf{Al recibir la confirmación.} El centro marca el envío como sincronizado. El publicador envía el estado a RabbitMQ y el portal actualiza su copia. Una vez procesados los pendientes, las vistas convergen.
+\end{enumerate}
+\textbf{Cómo evito registrar dos veces el mismo lote}
 
-\vspace{2cm}
+\textbf{Reintento del mismo envío.} Si la sede guardó el lote pero se perdió la respuesta, el centro reenvía el mismo UUID. Una restricción única en MySQL impide otra inserción. Si los datos coinciden, la API devuelve el identificador ya creado. Así, repetir la petición produce un solo registro.
+
+\textbf{Dos capturas independientes.} Dos operadores podrían asignar UUID distintos al mismo lote físico. Propongo etiquetarlo en origen con un código único que ambos deban leer. Si el código se repite y los datos coinciden, vinculo las dos capturas al mismo lote. Si una declara 50 kg y la otra 55 kg, conservo ambas evidencias y envío la diferencia a revisión antes de autorizar el pago. Una restricción única por lote impide crear dos órdenes de pago.
 \end{respuesta}
 \end{document}
